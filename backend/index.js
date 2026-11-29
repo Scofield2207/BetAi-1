@@ -12,12 +12,26 @@ const PORT = process.env.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const ADMIN_KEY = process.env.ADMIN_KEY || 'admin_key';
+const FRONTEND_ADMIN_PASSWORD = process.env.FRONTEND_ADMIN_PASSWORD || 'SUPERADMIN2026';
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   console.warn('Warning: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set. Configure backend .env before deployment.');
 }
 
-const supabase = (SUPABASE_URL && SUPABASE_KEY) ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+let supabase;
+if (SUPABASE_URL && SUPABASE_KEY) {
+  supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+} else {
+  // Fallback to a local mock implementation so the backend can run without secrets
+  try {
+    const mock = require('./supabaseMock');
+    supabase = mock.createClient();
+    console.info('Using local Supabase mock (no SUPABASE_SERVICE_ROLE_KEY provided)');
+  } catch (e) {
+    console.warn('Supabase keys missing and mock not available');
+    supabase = null;
+  }
+}
 
 function ensureSupabase(req, res) {
   if (!supabase) {
@@ -63,8 +77,10 @@ async function queryAgentData(userId, limit = 100) {
 
 const adminAuth = (req, res, next) => {
   const key = req.headers['x-admin-key'] || req.query.admin_key;
-  if (!key || key !== ADMIN_KEY) return res.status(401).json({ success: false, message: 'Unauthorized' });
-  next();
+  const frontendPass = req.headers['x-admin-password'] || req.body?.admin_password || req.query.admin_password;
+  if (key && key === ADMIN_KEY) return next();
+  if (frontendPass && frontendPass === FRONTEND_ADMIN_PASSWORD) return next();
+  return res.status(401).json({ success: false, message: 'Unauthorized' });
 };
 
 app.post('/activate-code', async (req, res) => {
@@ -76,6 +92,7 @@ app.post('/activate-code', async (req, res) => {
     const license = await findCodeByCode(code);
     if (!license) return res.status(404).json({ success: false, message: 'Code not found' });
     if (!license.is_active) return res.status(400).json({ success: false, message: 'Code inactive' });
+    if (license.is_used) return res.status(400).json({ success: false, message: 'Code already used' });
 
     const latest = await getLatestActivationForCode(license.id);
     const now = Date.now();
@@ -158,6 +175,59 @@ app.post('/admin/create-codes', adminAuth, async (req, res) => {
     return res.json({ success: true, created: prepared.length });
   } catch (err) {
     console.error('create-codes error');
+    return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+app.get('/admin/list-codes', adminAuth, async (req, res) => {
+  if (!ensureSupabase(req, res)) return;
+  try {
+    const { data, error } = await supabase.from('access_codes').select('*').order('created_at', { ascending: false });
+    if (error) throw error;
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error('list-codes error', err);
+    return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+app.post('/admin/list-codes', adminAuth, async (req, res) => {
+  if (!ensureSupabase(req, res)) return;
+  try {
+    const { data, error } = await supabase.from('access_codes').select('*').order('created_at', { ascending: false });
+    if (error) throw error;
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error('list-codes error', err);
+    return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+app.post('/admin/delete-code', adminAuth, async (req, res) => {
+  if (!ensureSupabase(req, res)) return;
+  const id = req.body?.id;
+  if (!id) return res.status(400).json({ success: false, message: 'id required' });
+  try {
+    const { error } = await supabase.from('access_codes').delete().eq('id', id);
+    if (error) throw error;
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('delete-code error', err);
+    return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+app.post('/admin/update-code', adminAuth, async (req, res) => {
+  if (!ensureSupabase(req, res)) return;
+  const id = req.body?.id;
+  const set = req.body?.set;
+  if (!id || !set) return res.status(400).json({ success: false, message: 'id and set required' });
+  try {
+    const { error } = await supabase.from('access_codes').update(set).eq('id', id);
+    if (error) throw error;
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('update-code error', err);
     return res.status(500).json({ success: false, message: 'Server error' });
   }
 });
