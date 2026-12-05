@@ -3,5 +3,5 @@ node_modules/
 .env.*
 dist/
 *.log
-
 .vercel
+backend/mock-db.json
