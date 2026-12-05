@@ -204,7 +204,7 @@ BetAI/
 ### Actuellement Configurées ✅
 
 ```env
-VITE_API_URL=http://localhost:5000 (dev) ou https://betai-api.render.com (prod)
+VITE_API_URL=http://localhost:5000 (dev) ou https://betai-backend.onrender.com (prod)
 VITE_SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 ```
@@ -213,7 +213,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 
 Ajoutez dans Render Dashboard > Environment:
 ```env
-VITE_API_URL=https://betai-api.render.com
+VITE_API_URL=https://betai-backend.onrender.com
 VITE_SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 ```

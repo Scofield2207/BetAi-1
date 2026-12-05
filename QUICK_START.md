@@ -91,7 +91,7 @@ Development (.env.local):
   VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 
 Production (.env.production):
-  VITE_API_URL=https://betai-api.render.com
+  VITE_API_URL=https://betai-backend.onrender.com
   VITE_SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
   VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 

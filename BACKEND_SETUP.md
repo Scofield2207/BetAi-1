@@ -54,8 +54,32 @@ Si `access_codes` existe déjà, exécutez cette migration dans le SQL Editor Su
 ALTER TABLE access_codes
   ADD COLUMN IF NOT EXISTS plan VARCHAR(50) NOT NULL DEFAULT 'starter',
   ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30,
-  ADD COLUMN IF NOT EXISTS features JSONB DEFAULT '[]'::jsonb;
+  ADD COLUMN IF NOT EXISTS features JSONB DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS used_by UUID,
+  ADD COLUMN IF NOT EXISTS device_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP WITH TIME ZONE;
+
+CREATE TABLE IF NOT EXISTS code_activations (
+  id BIGSERIAL PRIMARY KEY,
+  code_id BIGINT NOT NULL REFERENCES access_codes(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL,
+  code_value VARCHAR(50) NOT NULL,
+  plan_activated VARCHAR(50),
+  activated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  device_id VARCHAR(255),
+  expires_at TIMESTAMP WITH TIME ZONE,
+  validated BOOLEAN DEFAULT FALSE,
+  rejected BOOLEAN DEFAULT FALSE
+);
+
+ALTER TABLE code_activations
+  ADD COLUMN IF NOT EXISTS device_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE,
+  ADD COLUMN IF NOT EXISTS validated BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS rejected BOOLEAN DEFAULT FALSE;
 ```
+
+À la première connexion à l'administration, le backend complète automatiquement la base jusqu'à 400 codes disponibles (actifs et inutilisés) de 90 jours, puis affiche leur valeur complète dans le tableau. Les codes supplémentaires ne sont créés que si le nombre disponible tombe sous 400.
 
 ### ✅ Résultat attendu
 Vous devriez voir les messages de succès:
@@ -154,7 +178,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 
 ### `.env.production` (Production sur Render)
 ```env
-VITE_API_URL=https://betai-api.render.com
+VITE_API_URL=https://betai-backend.onrender.com
 VITE_SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 ```
@@ -164,9 +188,11 @@ Créez un fichier `.env` à la racine de votre backend:
 ```env
 SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SECRET_KEY_HERE
+ADMIN_KEY=YOUR_RANDOM_SECRET_OF_AT_LEAST_32_BYTES
 ```
 
-⚠️ **Attention**: Ne jamais partager la clé secrète (`SUPABASE_SERVICE_ROLE_KEY`)
+Le mot de passe admin est la valeur `ADMIN_KEY`; configurez un secret aléatoire d'au moins 32 octets dans l'environnement du backend Render, jamais dans le frontend. Les sessions admin expirent après 8 heures.
+⚠️ **Attention**: Ne jamais partager les clés secrètes (`SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_KEY`)
 
 ---
 

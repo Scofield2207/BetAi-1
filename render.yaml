@@ -4,6 +4,9 @@ services:
     env: static
     buildCommand: "npm run build"
     staticPublishPath: "dist"
+    envVars:
+      - key: VITE_API_URL
+        value: https://betai-backend.onrender.com
   - type: web
     name: betai-backend
     env: node

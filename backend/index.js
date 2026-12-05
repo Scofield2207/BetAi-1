@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
 const app = express();
@@ -11,8 +12,11 @@ app.use(express.json());
 const PORT = process.env.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const ADMIN_KEY = process.env.ADMIN_KEY || 'admin_key';
-const FRONTEND_ADMIN_PASSWORD = process.env.FRONTEND_ADMIN_PASSWORD || 'SUPERADMIN2026';
+const ADMIN_KEY = process.env.ADMIN_KEY;
+const ADMIN_KEY_MIN_BYTES = 32;
+const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const DEFAULT_ACCESS_CODE_COUNT = 400;
+const ACCESS_CODE_CHARACTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   console.warn('Warning: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set. Configure backend .env before deployment.');
@@ -59,9 +63,76 @@ async function insertActivation(record) {
   return true;
 }
 
-async function markCodeUsed(codeId, userId) {
-  const { error } = await supabase.from('access_codes').update({ is_used: true, used_by: userId || null }).eq('id', codeId);
+function createAdminToken() {
+  const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+  const payload = Buffer.from(JSON.stringify({ expiresAt })).toString('base64url');
+  const signature = crypto.createHmac('sha256', ADMIN_KEY).update(payload).digest('base64url');
+  return { token: `${payload}.${signature}`, expiresAt };
+}
+
+function isValidAdminToken(token) {
+  if (!ADMIN_KEY || typeof token !== 'string') return false;
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra) return false;
+
+  const expected = crypto.createHmac('sha256', ADMIN_KEY).update(payload).digest();
+  let actual;
+  try {
+    actual = Buffer.from(signature, 'base64url');
+  } catch {
+    return false;
+  }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+
+  try {
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Number.isFinite(session.expiresAt) && session.expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function generateAccessCode(existingCodes) {
+  let code;
+  do {
+    code = Array.from({ length: 8 }, () => ACCESS_CODE_CHARACTERS[crypto.randomInt(ACCESS_CODE_CHARACTERS.length)]).join('');
+  } while (existingCodes.has(code));
+  existingCodes.add(code);
+  return code;
+}
+
+function isAdminKeyConfigured() {
+  return typeof ADMIN_KEY === 'string' && Buffer.byteLength(ADMIN_KEY) >= ADMIN_KEY_MIN_BYTES;
+}
+
+async function ensureDefaultAccessCodes() {
+  const { data: existingRows, error: listError } = await supabase
+    .from('access_codes')
+    .select('code, is_active, is_used');
+  if (listError) throw listError;
+
+  const existingCodes = new Set((existingRows || []).map((row) => row.code));
+  const availableCount = (existingRows || []).filter((row) => row.is_active && !row.is_used).length;
+  const missingCount = Math.max(0, DEFAULT_ACCESS_CODE_COUNT - availableCount);
+  const createdAt = new Date().toISOString();
+  const prepared = Array.from({ length: missingCount }, () => ({
+    code: generateAccessCode(existingCodes),
+    plan: 'starter',
+    duration_days: 90,
+    features: [],
+    is_active: true,
+    is_used: false,
+    created_at: createdAt,
+  }));
+
+  if (prepared.length) {
+    const { error: insertError } = await supabase.from('access_codes').insert(prepared);
+    if (insertError) throw insertError;
+  }
+
+  const { data, error } = await supabase.from('access_codes').select('*').order('created_at', { ascending: false });
   if (error) throw error;
+  return { created: prepared.length, data };
 }
 
 async function insertAgentData(userId, payload) {
@@ -76,51 +147,109 @@ async function queryAgentData(userId, limit = 100) {
 }
 
 const adminAuth = (req, res, next) => {
-  const key = req.headers['x-admin-key'] || req.query.admin_key;
-  const frontendPass = req.headers['x-admin-password'] || req.body?.admin_password || req.query.admin_password;
-  if (key && key === ADMIN_KEY) return next();
-  if (frontendPass && frontendPass === FRONTEND_ADMIN_PASSWORD) return next();
-  return res.status(401).json({ success: false, message: 'Unauthorized' });
+  if (!isAdminKeyConfigured()) return res.status(503).json({ success: false, message: 'Set ADMIN_KEY to a secret of at least 32 bytes.' });
+  const authorization = req.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (isValidAdminToken(token)) return next();
+  return res.status(401).json({ success: false, message: 'Admin session expired. Please sign in again.' });
 };
+
+app.post('/admin/login', (req, res) => {
+  if (!isAdminKeyConfigured()) return res.status(503).json({ success: false, message: 'Set ADMIN_KEY to a secret of at least 32 bytes.' });
+  const password = req.body?.password;
+  if (typeof password !== 'string') return res.status(401).json({ success: false, message: 'Invalid admin password.' });
+
+  const provided = Buffer.from(password);
+  const expected = Buffer.from(ADMIN_KEY);
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+    return res.status(401).json({ success: false, message: 'Invalid admin password.' });
+  }
+
+  return res.json({ success: true, ...createAdminToken() });
+});
 
 app.post('/activate-code', async (req, res) => {
   if (!ensureSupabase(req, res)) return;
-  const { code, deviceId, userId } = req.body;
-  if (!code || !deviceId || !userId) return res.status(400).json({ success: false, message: 'code, deviceId and userId required' });
+  const { code, deviceId } = req.body;
+  const userId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.body?.userId || '')
+    ? req.body.userId
+    : crypto.randomUUID();
+  if (!code || !deviceId) return res.status(400).json({ success: false, message: 'code and deviceId required' });
 
   try {
-    const license = await findCodeByCode(code);
+    const normalizedCode = String(code).trim().toUpperCase();
+    const license = await findCodeByCode(normalizedCode);
     if (!license) return res.status(404).json({ success: false, message: 'Code not found' });
     if (!license.is_active) return res.status(400).json({ success: false, message: 'Code inactive' });
-    if (license.is_used) return res.status(400).json({ success: false, message: 'Code already used' });
 
     const latest = await getLatestActivationForCode(license.id);
     const now = Date.now();
-    const durationDays = license.duration_days || 30;
-    const durationMs = durationDays * 24 * 60 * 60 * 1000;
-
-    if (latest && latest.expires_at && new Date(latest.expires_at).getTime() > now) {
-      if (latest.device_id !== deviceId) {
-        return res.status(403).json({ success: false, message: 'Code already in use on another device' });
+    let currentActivation = latest;
+    if ((!latest?.device_id || !latest?.expires_at) && license.device_id && license.expires_at) {
+      currentActivation = { ...license, plan_activated: license.plan };
+    }
+    if (license.is_used) {
+      if (currentActivation && currentActivation.device_id === deviceId && new Date(currentActivation.expires_at).getTime() > now) {
+        return res.json({
+          success: true,
+          message: 'Code already active on this device',
+          plan: currentActivation.plan_activated || license.plan,
+          expiresAt: currentActivation.expires_at,
+          userId
+        });
       }
-      return res.json({ success: true, message: 'Code already active on this device', plan: latest.plan_activated, expiresAt: latest.expires_at });
+      if (currentActivation && new Date(currentActivation.expires_at).getTime() <= now) {
+        return res.status(400).json({ success: false, message: 'Code expired' });
+      }
+      return res.status(403).json({ success: false, message: 'Code already used on another device' });
     }
 
-    const newExpiry = new Date(Date.now() + durationMs).toISOString();
-    await insertActivation({
-      code_id: license.id,
-      user_id: userId,
-      device_id: deviceId,
-      code_value: license.code,
-      plan_activated: license.plan,
-      activated_at: new Date().toISOString(),
-      expires_at: newExpiry,
-    });
-    await markCodeUsed(license.id, userId);
+    if (license.expires_at && new Date(license.expires_at).getTime() <= now) {
+      return res.status(400).json({ success: false, message: 'Code expired' });
+    }
 
-    return res.json({ success: true, message: 'Code activated', plan: license.plan, expiresAt: newExpiry });
+    const durationDays = Number(license.duration_days) || 30;
+    const activatedAt = new Date(now).toISOString();
+    const newExpiry = new Date(now + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    const { data: claimedCode, error: claimError } = await supabase
+      .from('access_codes')
+      .update({
+        is_used: true,
+        used_by: userId,
+        device_id: deviceId,
+        activated_at: activatedAt,
+        expires_at: newExpiry
+      })
+      .eq('id', license.id)
+      .eq('is_used', false)
+      .select('id')
+      .maybeSingle();
+    if (claimError) throw claimError;
+    if (!claimedCode) return res.status(409).json({ success: false, message: 'Code already used' });
+
+    try {
+      await insertActivation({
+        code_id: license.id,
+        user_id: userId,
+        device_id: deviceId,
+        code_value: license.code,
+        plan_activated: license.plan,
+        activated_at: activatedAt,
+        expires_at: newExpiry,
+      });
+    } catch (activationError) {
+      const { error: rollbackError } = await supabase
+        .from('access_codes')
+        .update({ is_used: false, used_by: null, device_id: null, activated_at: null, expires_at: null })
+        .eq('id', license.id)
+        .eq('used_by', userId);
+      if (rollbackError) console.error('activate-code rollback error', rollbackError);
+      throw activationError;
+    }
+
+    return res.json({ success: true, message: 'Code activated', plan: license.plan, expiresAt: newExpiry, userId });
   } catch (err) {
-    console.error('activate-code error');
+    console.error('activate-code error', err);
     return res.status(500).json({ success: false, message: 'Server error' });
   }
 });
@@ -153,6 +282,25 @@ app.post('/api/resend_code', async (req, res) => {
 
   console.log('Resend code requested for user', userId);
   return res.json({ success: true });
+});
+
+let defaultCodeSeedPromise;
+
+app.post('/admin/ensure-default-codes', adminAuth, async (req, res) => {
+  if (!ensureSupabase(req, res)) return;
+  const operation = defaultCodeSeedPromise || (defaultCodeSeedPromise = ensureDefaultAccessCodes());
+  try {
+    const result = await operation;
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('ensure-default-codes error', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not prepare access codes. Check backend logs and apply the database schema migration.'
+    });
+  } finally {
+    if (defaultCodeSeedPromise === operation) defaultCodeSeedPromise = null;
+  }
 });
 
 app.post('/admin/create-codes', adminAuth, async (req, res) => {
@@ -306,6 +454,10 @@ app.get('/', (req, res) => {
   res.send('BetAI backend is running. Use API routes under /activate-code, /check-auth, /agent, /admin, etc.');
 });
 
-app.listen(PORT, () => {
-  console.log(`BetAI backend listening on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`BetAI backend listening on port ${PORT}`);
+  });
+}
+
+module.exports = app;

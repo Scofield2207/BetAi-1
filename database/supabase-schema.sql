@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS access_codes (
   is_active BOOLEAN DEFAULT TRUE,
   is_used BOOLEAN DEFAULT FALSE,
   used_by UUID, -- ID de l'utilisateur qui a utilisé le code
+  device_id VARCHAR(255),
+  activated_at TIMESTAMP WITH TIME ZONE,
   used_at TIMESTAMP WITH TIME ZONE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   expires_at TIMESTAMP WITH TIME ZONE, -- Date d'expiration du code
@@ -26,7 +28,9 @@ CREATE TABLE IF NOT EXISTS access_codes (
 
 -- Keep existing installations compatible with code generation.
 ALTER TABLE access_codes
-  ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30;
+  ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS device_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP WITH TIME ZONE;
 
 -- Index pour les recherches rapides
 CREATE INDEX IF NOT EXISTS idx_access_codes_code ON access_codes(code);
@@ -51,12 +55,22 @@ CREATE TABLE IF NOT EXISTS code_activations (
   code_value VARCHAR(50) NOT NULL,
   plan_activated VARCHAR(50),
   activated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  device_id VARCHAR(255),
+  expires_at TIMESTAMP WITH TIME ZONE,
+  validated BOOLEAN DEFAULT FALSE,
+  rejected BOOLEAN DEFAULT FALSE,
   ip_address INET,
   user_agent TEXT,
   metadata JSONB DEFAULT '{}'::jsonb,
   
   FOREIGN KEY (code_id) REFERENCES access_codes(id) ON DELETE CASCADE
 );
+
+ALTER TABLE code_activations
+  ADD COLUMN IF NOT EXISTS device_id VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE,
+  ADD COLUMN IF NOT EXISTS validated BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS rejected BOOLEAN DEFAULT FALSE;
 
 -- Index pour les recherches par utilisateur
 CREATE INDEX IF NOT EXISTS idx_code_activations_user_id ON code_activations(user_id);

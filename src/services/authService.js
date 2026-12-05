@@ -1,35 +1,66 @@
-import { supabase } from '../config/supabase';
 import { sanitizeSession } from '../utils/sensitiveData';
 
 const DEVICE_ID_KEY = 'betai_device_id';
+const USER_ID_KEY = 'betai_user_id';
 const SESSION_KEY = 'betai_auth_session';
-const ADMIN_BYPASS_CODES = {
-  SUPERADMIN2026: { role: 'superadmin' },
-  'GILDAS12345@G': { role: 'admin' }
-};
+const API_BASES = [...new Set([
+  import.meta.env.PROD ? 'https://betai-backend.onrender.com' : null,
+  import.meta.env.VITE_API_URL,
+  import.meta.env.DEV ? 'http://localhost:5000' : null
+].filter(Boolean))];
 
-// Generate a random UUID-like string for device fingerprinting
-const generateDeviceId = () => {
-  return 'device_' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+const generateUuid = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
 // Get or create the unique device ID for this browser
 export const getDeviceId = () => {
   let deviceId = localStorage.getItem(DEVICE_ID_KEY);
   if (!deviceId) {
-    deviceId = generateDeviceId();
+    deviceId = `device_${generateUuid()}`;
     localStorage.setItem(DEVICE_ID_KEY, deviceId);
   }
   return deviceId;
 };
 
-// All codes have a duration of 2 months (60 days)
-const DURATION_DAYS = 60;
+const getUserId = () => {
+  let userId = localStorage.getItem(USER_ID_KEY);
+  if (!userId) {
+    userId = generateUuid();
+    localStorage.setItem(USER_ID_KEY, userId);
+  }
+  return userId;
+};
 
-const daysToMs = (d) => d * 24 * 60 * 60 * 1000;
+const activateCode = async (payload) => {
+  let lastError;
 
-const getDurationMsFromCode = () => {
-  return daysToMs(DURATION_DAYS);
+  for (const base of API_BASES) {
+    let response;
+    try {
+      response = await fetch(`${base}/activate-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+
+    const json = await response.json().catch(() => null);
+    if (response.ok && json?.success) return json;
+    lastError = new Error(json?.message || 'Code activation failed.');
+    const missingRoute = response.status === 404 && (!json?.message || json.message === 'Not Found');
+    if (response.status < 500 && !missingRoute) throw lastError;
+  }
+
+  throw lastError || new Error('Backend API unavailable.');
 };
 
 export const authService = {
@@ -46,90 +77,26 @@ export const authService = {
     const cleanCode = code.trim().toUpperCase();
     const deviceId = getDeviceId();
 
-    const adminConfig = ADMIN_BYPASS_CODES[cleanCode];
-
-    if (adminConfig) {
-      const session = {
+    try {
+      const result = await activateCode({
         code: cleanCode,
         deviceId,
-        expiresAt: null,
-        loginTime: Date.now(),
-        isAdmin: true,
-        role: adminConfig.role
-      };
+        userId: getUserId()
+      });
+      const expiresAt = result.expiresAt ? new Date(result.expiresAt).getTime() : null;
 
-      localStorage.setItem(SESSION_KEY, JSON.stringify(sanitizeSession(session)));
-      return { success: true, session: sanitizeSession(session) };
-    }
-
-    try {
-      // 1. Chercher le code dans Supabase
-      const { data: license, error: fetchError } = await supabase
-        .from('access_codes')
-        .select('*')
-        .eq('code', cleanCode)
-        .single();
-
-      if (fetchError || !license) {
-        return { success: false, error: "Ce code n'est pas reconnu par le système." };
-      }
-
-      if (!license.is_active) {
-        return { success: false, error: "Ce code a été désactivé." };
-      }
-
-      const durationMs = getDurationMsFromCode();
-      let expiresAt = license.expires_at ? new Date(license.expires_at).getTime() : 0;
-
-      // 2. Si le code a déjà été utilisé
-      if (license.is_used) {
-        // Bloquer si le code est lié à un autre appareil ET qu'il est toujours valide
-        if (license.device_id && license.device_id !== deviceId && Date.now() <= expiresAt) {
-          return {
-            success: false,
-            error: "Ce code est déjà utilisé sur un autre appareil. Un code = une session ouverte."
-          };
-        }
-
-        // Si le code a expiré, on permet à un nouvel appareil de le reprendre (ou on pourrait forcer un nouveau code)
-        if (Date.now() > expiresAt) {
-           return { success: false, error: "Ce code a expiré. Veuillez obtenir un nouveau code." };
-        }
-
-      } else {
-        // 3. Si le code n'est pas utilisé, on l'active !
-        expiresAt = Date.now() + durationMs;
-
-        const { error: updateError } = await supabase
-          .from('access_codes')
-          .update({
-            is_used: true,
-            device_id: deviceId,
-            activated_at: new Date().toISOString(),
-            expires_at: new Date(expiresAt).toISOString()
-          })
-          .eq('id', license.id);
-
-        if (updateError) {
-          console.error('Activation failed');
-          return { success: false, error: "Erreur lors de l'activation du code." };
-        }
-      }
-
-      // Connexion réussie, on crée la session locale
       const session = {
-        code: cleanCode,
-        deviceId: deviceId,
+        deviceId,
         expiresAt: expiresAt,
         loginTime: Date.now()
       };
 
-      localStorage.setItem(SESSION_KEY, JSON.stringify(sanitizeSession(session)));
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
 
       return { success: true, session: sanitizeSession(session) };
     } catch (err) {
-      console.error('Unexpected auth error');
-      return { success: false, error: "Erreur de connexion au serveur." };
+      console.error('Access code login failed:', err);
+      return { success: false, error: err.message || 'Erreur de connexion au serveur.' };
     }
   },
 
@@ -144,13 +111,7 @@ export const authService = {
 
       const session = JSON.parse(sessionStr);
       
-      // Vérifications de base (manipulation locale possible par l'utilisateur, 
-      // mais simulée ici)
-      if (session.isAdmin || session.role === 'admin' || session.expiresAt === null) {
-        return session;
-      }
-
-      if (!session.expiresAt || Date.now() > session.expiresAt) {
+      if (session.isAdmin || session.role === 'admin' || !session.expiresAt || Date.now() > session.expiresAt) {
         authService.logout();
         return null;
       }
@@ -160,7 +121,7 @@ export const authService = {
         return null;
       }
 
-      return session;
+      return sanitizeSession(session);
     } catch {
       authService.logout();
       return null;
@@ -180,7 +141,6 @@ export const authService = {
   getDaysRemaining: () => {
     const session = authService.getSession();
     if (!session) return 0;
-    if (session.isAdmin || session.role === 'admin' || session.expiresAt === null) return null;
     const diff = session.expiresAt - Date.now();
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   }

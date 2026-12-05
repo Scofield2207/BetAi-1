@@ -67,30 +67,8 @@ function Landing({ onLoginSuccess }) {
     e.preventDefault();
 
     const normalizedCode = authCode.trim().toUpperCase();
-    const isSuperAdminCode = normalizedCode === 'SUPERADMIN2026';
-    const isUnlimitedAdminCode = normalizedCode === 'GILDAS12345@G';
-
     setAuthError('');
     setIsLoggingIn(true);
-
-    if (isSuperAdminCode) {
-      sessionStorage.setItem('adminAuth', 'true');
-      window.location.hash = '#admin';
-      setIsLoggingIn(false);
-      return;
-    }
-
-    if (isUnlimitedAdminCode) {
-      const result = await authService.login(normalizedCode);
-      setIsLoggingIn(false);
-
-      if (result.success) {
-        if (onLoginSuccess) onLoginSuccess(result.session);
-      } else {
-        setAuthError(result.error);
-      }
-      return;
-    }
 
     const result = await authService.login(normalizedCode);
     setIsLoggingIn(false);
@@ -128,7 +106,7 @@ function Landing({ onLoginSuccess }) {
               {/* Formulaire de Connexion par Code */}
               <div className="hero-auth-box" id="connexion">
                 <h3>Code d'accès</h3>
-                <p>Entrez votre code d'accès (valable 2 mois)</p>
+                <p>Entrez votre code d'accès (valable 3 mois)</p>
                 <form onSubmit={handleLogin} className="auth-form">
                   <input 
                     type="text" 

@@ -1,65 +1,86 @@
-import React, { useState, useEffect } from 'react';
-import { redactCodesForAdmin } from '../utils/sensitiveData';
+import React, { useState, useEffect, useRef } from 'react';
+import { maskDeviceId } from '../utils/sensitiveData';
 
 const configuredApiBase = import.meta.env.VITE_API_URL;
 const API_BASES = [...new Set([
-  configuredApiBase,
-  import.meta.env.PROD ? 'https://monapi.onrender.com' : null,
   import.meta.env.PROD ? 'https://betai-backend.onrender.com' : null,
-  'http://localhost:5000'
+  configuredApiBase,
+  import.meta.env.DEV ? 'http://localhost:5000' : null
 ].filter(Boolean))];
 import './AdminPage.css';
 
-const ADMIN_PASSWORD = 'SUPERADMIN2026';
-
-const adminFetch = async (path, options = {}) => {
+const adminFetch = async (path, token, options = {}) => {
   let lastError;
 
   for (const base of API_BASES) {
+    let response;
     try {
       const headers = new Headers(options.headers || {});
-      headers.set('x-admin-key', 'admin_key');
-      headers.set('x-admin-password', ADMIN_PASSWORD);
+      headers.set('Authorization', `Bearer ${token}`);
 
-      const response = await fetch(`${base}${path}`, { ...options, headers });
-      const json = await response.json().catch(() => null);
-
-      if (response.ok && json?.success) return json;
-      lastError = new Error(json?.message || `Erreur API (${response.status})`);
+      response = await fetch(`${base}${path}`, { ...options, headers });
     } catch (error) {
       lastError = error;
+      continue;
     }
+
+    const json = await response.json().catch(() => null);
+    if (response.ok && json?.success) return json;
+    lastError = new Error(json?.message || `Erreur API (${response.status})`);
+    if (response.status < 500 && response.status !== 404) throw lastError;
+  }
+
+  throw lastError || new Error('API administrateur inaccessible.');
+};
+
+const requestAdminToken = async (password) => {
+  let lastError;
+
+  for (const base of API_BASES) {
+    let response;
+    try {
+      response = await fetch(`${base}/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+
+    const json = await response.json().catch(() => null);
+    if (response.ok && json?.success && json.token) return json.token;
+    lastError = new Error(json?.message || `Erreur API (${response.status})`);
+    if (response.status < 500 && response.status !== 404) throw lastError;
   }
 
   throw lastError || new Error('API administrateur inaccessible.');
 };
 
 function AdminPage({ onGoHome }) {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => sessionStorage.getItem('adminAuth') === 'true');
+  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem('adminToken') || '');
+  const isAuthenticated = Boolean(adminToken);
   const [passwordInput, setPasswordInput] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchCodes();
-    }
-  }, [isAuthenticated]);
-  
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const initializedToken = useRef('');
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const normalizedPassword = passwordInput.trim().toUpperCase();
-
-    if (normalizedPassword === ADMIN_PASSWORD) {
-      sessionStorage.setItem('adminAuth', 'true');
-      setAdminPassword(normalizedPassword);
-      setIsAuthenticated(true);
-    } else {
-      setError('Mot de passe incorrect.');
+    setLoading(true);
+    setError('');
+    try {
+      const token = await requestAdminToken(passwordInput);
+      sessionStorage.setItem('adminToken', token);
+      setAdminToken(token);
+      setPasswordInput('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connexion administrateur impossible.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -67,92 +88,40 @@ function AdminPage({ onGoHome }) {
     setLoading(true);
     setError('');
     try {
-      const json = await adminFetch('/admin/list-codes');
-      setCodes(redactCodesForAdmin(json.data || []));
+      const json = await adminFetch('/admin/ensure-default-codes', adminToken, { method: 'POST' });
+      setCodes((json.data || []).map((code) => ({
+        ...code,
+        device_id: maskDeviceId(code.device_id)
+      })));
+      if (json.created > 0) setSuccess(`${json.created} codes prêts à être utilisés.`);
     } catch (err) {
       console.error('Fetch error:', err);
-      setError('Impossible de charger les codes.');
+      setError(err instanceof Error ? err.message : 'Impossible de charger les codes.');
+      if (err?.message?.includes('session expired')) {
+        sessionStorage.removeItem('adminToken');
+        setAdminToken('');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  const generateCodeString = () => {
-    // On exclut les lettres/chiffres ambigus (O, 0, I, 1)
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let result = '';
-    for (let i = 0; i < 8; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
-  };
-
-  const handleGenerate400Codes = async () => {
-    setLoading(true);
-    setError('');
-    setSuccess('');
-    const newCodes = [];
-    for (let i = 0; i < 400; i++) {
-      newCodes.push({
-        code: generateCodeString(),
-        is_active: true,
-        is_used: false,
-        plan: 'starter',
-        duration_days: 90,
-        created_at: new Date().toISOString()
-      });
-    }
-
-    try {
-      const json = await adminFetch('/admin/create-codes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codes: newCodes })
-      });
-      setSuccess('400 nouveaux codes générés avec succès !');
+  useEffect(() => {
+    if (adminToken && initializedToken.current !== adminToken) {
+      initializedToken.current = adminToken;
       fetchCodes();
-    } catch (err) {
-      console.error('Insert error:', err);
-      setError(err instanceof Error ? err.message : 'Erreur lors de la génération des codes.');
     }
-    setLoading(false);
-  };
-
-  const handleGenerateSpecificCodes = async (count, durationDays, planName) => {
-    const newCodes = [];
-    for (let i = 0; i < count; i++) {
-      newCodes.push({ 
-        code: generateCodeString(), 
-        is_active: true, 
-        is_used: false,
-        duration_days: durationDays,
-        plan: planName,
-        created_at: new Date().toISOString()
-      });
-    }
-
-    try {
-      await adminFetch('/admin/create-codes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codes: newCodes })
-      });
-      setSuccess(`${count} codes générés (${planName})`);
-      fetchCodes();
-    } catch (err) {
-      console.error('Insert error:', err);
-      setError(err instanceof Error ? err.message : 'Erreur lors de la génération des codes.');
-    }
-  };
+  }, [adminToken]);
 
   const toggleCodeStatus = async (id, currentStatus) => {
     setError('');
     try {
-      await adminFetch('/admin/update-code', {
+      await adminFetch('/admin/update-code', adminToken, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, set: { is_active: !currentStatus } })
       });
-      fetchCodes();
+      await fetchCodes();
     } catch (err) {
       console.error('Toggle error', err);
       setError('Erreur lors de la mise à jour du code.');
@@ -163,12 +132,12 @@ function AdminPage({ onGoHome }) {
     if (!confirm('Supprimer ce code ? Cette action est irréversible.')) return;
     setError('');
     try {
-      await adminFetch('/admin/delete-code', {
+      await adminFetch('/admin/delete-code', adminToken, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id })
       });
-      fetchCodes();
+      await fetchCodes();
     } catch (err) {
       console.error('Delete error', err);
       setError('Erreur lors de la suppression du code.');
@@ -185,10 +154,12 @@ function AdminPage({ onGoHome }) {
               type="password" 
               placeholder="Mot de passe" 
               value={passwordInput}
-              onChange={(e) => setPasswordInput(e.target.value.toUpperCase())}
+              onChange={(e) => setPasswordInput(e.target.value)}
               required
             />
-            <button type="submit" className="btn-primary">Entrer</button>
+            <button type="submit" className="btn-primary" disabled={loading}>
+              {loading ? 'Connexion...' : 'Entrer'}
+            </button>
           </form>
           {error && <p className="admin-error">{error}</p>}
           <button className="btn-ghost" onClick={onGoHome} style={{marginTop: '1rem'}}>
@@ -207,7 +178,8 @@ function AdminPage({ onGoHome }) {
       <header className="admin-header">
         <h1>Dashboard Administrateur</h1>
         <button className="btn-ghost" onClick={() => {
-          sessionStorage.removeItem('adminAuth');
+          sessionStorage.removeItem('adminToken');
+          setAdminToken('');
           onGoHome();
         }}>Quitter l'Admin</button>
       </header>
@@ -228,25 +200,7 @@ function AdminPage({ onGoHome }) {
       </div>
 
       <div className="admin-actions">
-        <button
-          className="btn-primary"
-          onClick={handleGenerate400Codes}
-          disabled={loading}
-        >
-          {loading ? 'Génération...' : '+ Générer 400 codes (3 mois)'}
-        </button>
-        <button
-          className="btn-secondary"
-          onClick={async () => {
-            setLoading(true); setError(''); setSuccess('');
-            try { await handleGenerateSpecificCodes(100, 30, 'one_month_trial'); } catch (e) { console.error(e); setError('Erreur génération 1 mois'); }
-            setLoading(false);
-          }}
-          disabled={loading}
-          style={{ marginLeft: '0.5rem' }}
-        >
-          {loading ? 'Génération...' : '+ Générer 100 codes (1 mois)'}
-        </button>
+        {loading && <span>Chargement des codes...</span>}
         {success && <span className="admin-success">{success}</span>}
         {error && <span className="admin-error">{error}</span>}
       </div>
