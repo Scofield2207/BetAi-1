@@ -9,14 +9,22 @@
 CREATE TABLE IF NOT EXISTS access_codes (
   id BIGSERIAL PRIMARY KEY,
   code VARCHAR(50) UNIQUE NOT NULL,
+  plan VARCHAR(50) NOT NULL DEFAULT 'starter',
   is_active BOOLEAN DEFAULT TRUE,
   is_used BOOLEAN DEFAULT FALSE,
   duration_days INTEGER DEFAULT 60, -- Durée du code en jours (ajouté)
+  features JSONB DEFAULT '[]'::jsonb,
   device_id VARCHAR(255), -- L'appareil qui a activé le code
   activated_at TIMESTAMP WITH TIME ZONE,
   expires_at TIMESTAMP WITH TIME ZONE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+-- Keep existing installations compatible with code generation.
+ALTER TABLE access_codes
+  ADD COLUMN IF NOT EXISTS plan VARCHAR(50) NOT NULL DEFAULT 'starter',
+  ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS features JSONB DEFAULT '[]'::jsonb;
 
 -- Désactiver RLS (Row Level Security) pour faire simple (vu qu'on n'a pas d'utilisateurs authentifiés via Supabase Auth)
 ALTER TABLE access_codes DISABLE ROW LEVEL SECURITY;

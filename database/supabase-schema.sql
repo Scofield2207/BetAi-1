@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS access_codes (
   id BIGSERIAL PRIMARY KEY,
   code VARCHAR(50) UNIQUE NOT NULL,
   plan VARCHAR(50) NOT NULL, -- 'starter', 'pro', 'expert'
+  duration_days INTEGER NOT NULL DEFAULT 30,
   features JSONB DEFAULT '[]'::jsonb, -- Liste des features activées
   duration VARCHAR(50), -- '1_month', '3_months', '1_year', etc.
   is_active BOOLEAN DEFAULT TRUE,
@@ -22,6 +23,10 @@ CREATE TABLE IF NOT EXISTS access_codes (
   expires_at TIMESTAMP WITH TIME ZONE, -- Date d'expiration du code
   metadata JSONB DEFAULT '{}'::jsonb -- Données additionnelles
 );
+
+-- Keep existing installations compatible with code generation.
+ALTER TABLE access_codes
+  ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30;
 
 -- Index pour les recherches rapides
 CREATE INDEX IF NOT EXISTS idx_access_codes_code ON access_codes(code);

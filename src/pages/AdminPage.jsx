@@ -96,6 +96,8 @@ function AdminPage({ onGoHome }) {
         code: generateCodeString(),
         is_active: true,
         is_used: false,
+        plan: 'starter',
+        duration_days: 90,
         created_at: new Date().toISOString()
       });
     }
@@ -110,7 +112,7 @@ function AdminPage({ onGoHome }) {
       fetchCodes();
     } catch (err) {
       console.error('Insert error:', err);
-      setError('Erreur lors de la génération des codes.');
+      setError(err instanceof Error ? err.message : 'Erreur lors de la génération des codes.');
     }
     setLoading(false);
   };
@@ -138,7 +140,7 @@ function AdminPage({ onGoHome }) {
       fetchCodes();
     } catch (err) {
       console.error('Insert error:', err);
-      setError('Erreur lors de la génération des codes.');
+      setError(err instanceof Error ? err.message : 'Erreur lors de la génération des codes.');
     }
   };
 

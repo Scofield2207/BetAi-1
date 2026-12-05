@@ -174,8 +174,11 @@ app.post('/admin/create-codes', adminAuth, async (req, res) => {
     if (error) throw error;
     return res.json({ success: true, created: prepared.length });
   } catch (err) {
-    console.error('create-codes error');
-    return res.status(500).json({ success: false, message: 'Server error' });
+    console.error('create-codes error', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Code creation failed. Check the backend logs and apply the access_codes schema migration.'
+    });
   }
 });
 
