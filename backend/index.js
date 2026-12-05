@@ -13,19 +13,21 @@ const PORT = process.env.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const ADMIN_KEY = process.env.ADMIN_KEY;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const IS_SUPABASE_CONFIGURED = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const ADMIN_KEY_MIN_BYTES = 32;
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const DEFAULT_ACCESS_CODE_COUNT = 400;
 const ACCESS_CODE_CHARACTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.warn('Warning: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set. Configure backend .env before deployment.');
+if (!IS_SUPABASE_CONFIGURED) {
+  console.warn('Warning: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set.');
 }
 
 let supabase;
-if (SUPABASE_URL && SUPABASE_KEY) {
+if (IS_SUPABASE_CONFIGURED) {
   supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-} else {
+} else if (!IS_PRODUCTION) {
   // Fallback to a local mock implementation so the backend can run without secrets
   try {
     const mock = require('./supabaseMock');
@@ -35,6 +37,8 @@ if (SUPABASE_URL && SUPABASE_KEY) {
     console.warn('Supabase keys missing and mock not available');
     supabase = null;
   }
+} else {
+  console.error('Production backend requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.');
 }
 
 function ensureSupabase(req, res) {
@@ -153,6 +157,17 @@ const adminAuth = (req, res, next) => {
   if (isValidAdminToken(token)) return next();
   return res.status(401).json({ success: false, message: 'Admin session expired. Please sign in again.' });
 };
+
+app.get('/health', (req, res) => {
+  const ready = IS_PRODUCTION
+    ? IS_SUPABASE_CONFIGURED && isAdminKeyConfigured()
+    : Boolean(supabase);
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ok' : 'not_ready',
+    database: IS_SUPABASE_CONFIGURED ? 'supabase' : (!IS_PRODUCTION && supabase ? 'local_mock' : 'unconfigured'),
+    adminConfigured: isAdminKeyConfigured()
+  });
+});
 
 app.post('/admin/login', (req, res) => {
   if (!isAdminKeyConfigured()) return res.status(503).json({ success: false, message: 'Set ADMIN_KEY to a secret of at least 32 bytes.' });

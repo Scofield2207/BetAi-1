@@ -11,9 +11,15 @@ services:
     name: betai-backend
     env: node
     plan: free
-    buildCommand: "cd backend && npm install && npm run build || true"
+    buildCommand: "cd backend && npm ci"
     startCommand: "cd backend && npm start"
+    healthCheckPath: /health
     envVars:
       - key: SUPABASE_URL
+        sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       - key: ADMIN_KEY
+        sync: false
+      - key: NODE_ENV
+        value: production

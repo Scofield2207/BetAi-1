@@ -51,6 +51,10 @@ test.after(async () => {
 });
 
 test('admin login seeds 400 unique usable codes once and each code activates on one device', async () => {
+  const health = await request('GET', '/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.status, 'ok');
+
   const rejectedLogin = await request('POST', '/admin/login', { password: 'wrong-password' });
   assert.equal(rejectedLogin.status, 401);
 
