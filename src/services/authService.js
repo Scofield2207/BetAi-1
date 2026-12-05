@@ -4,7 +4,7 @@ const DEVICE_ID_KEY = 'betai_device_id';
 const USER_ID_KEY = 'betai_user_id';
 const SESSION_KEY = 'betai_auth_session';
 const API_BASES = [...new Set([
-  import.meta.env.PROD ? 'https://betai-backend.onrender.com' : null,
+  import.meta.env.PROD ? 'https://betai-api-prod.onrender.com' : null,
   import.meta.env.VITE_API_URL,
   import.meta.env.DEV ? 'http://localhost:5000' : null
 ].filter(Boolean))];

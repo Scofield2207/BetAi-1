@@ -3,7 +3,7 @@ import { maskDeviceId } from '../utils/sensitiveData';
 
 const configuredApiBase = import.meta.env.VITE_API_URL;
 const API_BASES = [...new Set([
-  import.meta.env.PROD ? 'https://betai-backend.onrender.com' : null,
+  import.meta.env.PROD ? 'https://betai-api-prod.onrender.com' : null,
   configuredApiBase,
   import.meta.env.DEV ? 'http://localhost:5000' : null
 ].filter(Boolean))];

@@ -178,7 +178,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 
 ### `.env.production` (Production sur Render)
 ```env
-VITE_API_URL=https://betai-backend.onrender.com
+VITE_API_URL=https://betai-api-prod.onrender.com
 VITE_SUPABASE_URL=https://ojmlumtihoxmhvnufkqh.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_faglJq3r9YpMkxA9j09ofA_qtZ0yGx4
 ```
