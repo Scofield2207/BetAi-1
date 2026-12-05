@@ -47,6 +47,16 @@ Vos clés Supabase ont été sauvegardées dans:
 2. Collez-le dans l'éditeur SQL
 3. Cliquez sur **RUN** (ou appuyez sur Ctrl+Enter)
 
+### Mise à jour d'une base existante
+Si `access_codes` existe déjà, exécutez cette migration dans le SQL Editor Supabase. Elle ajoute les colonnes attendues par l'API d'administration sans supprimer les codes existants:
+
+```sql
+ALTER TABLE access_codes
+  ADD COLUMN IF NOT EXISTS plan VARCHAR(50) NOT NULL DEFAULT 'starter',
+  ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS features JSONB DEFAULT '[]'::jsonb;
+```
+
 ### ✅ Résultat attendu
 Vous devriez voir les messages de succès:
 ```
