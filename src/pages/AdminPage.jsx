@@ -155,6 +155,9 @@ function AdminPage({ onGoHome }) {
               placeholder="Mot de passe" 
               value={passwordInput}
               onChange={(e) => setPasswordInput(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
             />
             <button type="submit" className="btn-primary" disabled={loading}>

@@ -88,7 +88,7 @@ function AccessCode({ notice, onActivated, onCancel }) {
               inputMode="numeric"
               placeholder="Code d'accès (ex: TEST001STARTER)"
               value={code}
-              onChange={(e)=> setCode(e.target.value.toUpperCase())}
+              onChange={(e)=> setCode(e.target.value)}
               style={{padding:'0.9rem', borderRadius:10, border:'1px solid var(--border-color)', background:'var(--bg-secondary)', color:'var(--text-primary)'}}
               disabled={loading}
               required
